@@ -400,7 +400,11 @@ class Bot {
     const userId = message.author.id;
     const username = message.author.username;
 
-    if (!userAction) return;
+    if (!userAction) {
+      const reply = CLARIFICATIONS[Math.floor(Math.random() * CLARIFICATIONS.length)];
+      await message.reply(reply);
+      return;
+    }
 
     // Obvious mash is rejected here. Anything else is asked of Jev before the
     // message joins the session queue or reaches the narrator.
