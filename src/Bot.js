@@ -273,25 +273,45 @@ class Bot {
       await this.sessionManager.withUserLock(user.id, async () => {
         let session, sessionNumber;
         try {
-          // Server nickname first, then the Discord display name, then the
-          // handle. Skip a value that tidies to nothing, so a blank nickname
-          // does not hide a usable name. Direct messages have no member.
-          const readerName = [
-            interaction.member && interaction.member.displayName,
-            user.globalName,
-            user.username,
-          ].map(candidate => tidyReaderName(candidate)).find(name => name) || '';
-          ({ session, sessionNumber } = await this.sessionManager.createSession(user.id, readerName, storyId));
-        } finally {
-          this.markNewGamePending(user.id, -1);
-        }
+          try {
+            // Server nickname first, then the Discord display name, then the
+            // handle. Skip a value that tidies to nothing, so a blank nickname
+            // does not hide a usable name. Direct messages have no member.
+            const readerName = [
+              interaction.member && interaction.member.displayName,
+              user.globalName,
+              user.username,
+            ].map(candidate => tidyReaderName(candidate)).find(name => name) || '';
+            ({ session, sessionNumber } = await this.sessionManager.createSession(user.id, readerName, storyId));
+          } finally {
+            this.markNewGamePending(user.id, -1);
+          }
 
-        await acknowledged;
-        await interaction.editReply({
-          content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n*Generating your opening scene...*`,
-          embeds: [],
-          components: []
-        });
+          await acknowledged;
+          await interaction.editReply({
+            content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n*Generating your opening scene...*`,
+            embeds: [],
+            components: []
+          });
+        } catch (error) {
+          // The click is already deferred, so the failure has to be answered
+          // from here. Waiting for the defer first keeps the follow-up from
+          // racing it. A failed defer is ignored so the reader still hears back.
+          console.error('Error starting a new game:', error);
+          try {
+            await acknowledged;
+          } catch {
+            // Ignore a defer failure.
+          }
+          try {
+            await interaction.followUp({
+              content: '❌ The game couldn\'t be started. Please try again.'
+            });
+          } catch (followUpError) {
+            console.error('Failed to send new-game error:', followUpError);
+          }
+          return;
+        }
 
         try {
           const openingAction = story.openingAction

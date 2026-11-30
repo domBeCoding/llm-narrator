@@ -457,6 +457,95 @@ test('an opening that meets the end conditions records the ending', async (t) =>
   assert.deepStrictEqual(recordedEndings, ['session-42-1']);
 });
 
+// Shown when the click was already deferred and the game never got going.
+// Not the opening fallback, and it names no session.
+const NEW_GAME_FAILURE = '❌ The game couldn\'t be started. Please try again.';
+
+function recordPosts(button) {
+  const posts = [];
+  button.channel.send = async (content) => { posts.push(content); };
+  return posts;
+}
+
+test('a new game that fails to create after defer sends a follow-up error and writes nothing', async (t) => {
+  const { bot, dir, prompted } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  const posts = recordPosts(button);
+  const order = [];
+  button.deferUpdate = async () => { order.push('defer'); };
+  bot.sessionManager.createSession = async () => {
+    order.push('create');
+    assert.strictEqual(bot.pendingNewGames.get(USER_ID), 1);
+    throw new Error('create failed');
+  };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.deepStrictEqual(order, ['defer', 'create']);
+  assert.deepStrictEqual(button.followUps.map(entry => entry.content), [NEW_GAME_FAILURE]);
+  assert.strictEqual(bot.pendingNewGames.size, 0);
+  assert.deepStrictEqual(prompted, []);
+  assert.deepStrictEqual(button.edits, []);
+  assert.deepStrictEqual(posts, []);
+  assert.ok(button.followUps.every(entry => !/To begin, @mention me/.test(entry.content)));
+  assert.ok(button.followUps.every(entry => !/Session \d/.test(entry.content)));
+  const names = await fs.readdir(dir);
+  assert.deepStrictEqual(names.filter(name => /^session-\d+-\d+\.json$/.test(name)), []);
+  assert.deepStrictEqual(names.filter(name => name.startsWith('active-')), []);
+});
+
+test('a new game whose edit reply fails still sends a follow-up error and keeps the session', async (t) => {
+  const { bot, dir, prompted, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  const posts = recordPosts(button);
+  button.editReply = async () => { throw new Error('edit failed'); };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.deepStrictEqual(button.followUps.map(entry => entry.content), [NEW_GAME_FAILURE]);
+  assert.ok(button.followUps.every(entry => !/To begin, @mention me/.test(entry.content)));
+  assert.strictEqual(bot.pendingNewGames.size, 0);
+  assert.deepStrictEqual(prompted, []);
+  assert.deepStrictEqual(posts, []);
+  const saved = await readSaved(1);
+  assert.strictEqual(saved.session.turn_count, 0);
+  assert.deepStrictEqual(saved.choice_history, []);
+  assert.strictEqual(await bot.sessionManager.getActiveSessionNumber(USER_ID), 1);
+  const names = await fs.readdir(dir);
+  assert.ok(names.includes(`session-${USER_ID}-1.json`));
+});
+
+test('a new-game error follow-up that also fails is logged and the handler resolves', async (t) => {
+  const { bot } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  bot.sessionManager.createSession = async () => { throw new Error('create failed'); };
+  button.followUp = async () => { throw new Error('follow-up failed'); };
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+
+  await assert.doesNotReject(() => bot.handleButtonInteraction(button));
+
+  assert.ok(errors.some(line => line.includes('follow-up failed')));
+  assert.strictEqual(bot.pendingNewGames.size, 0);
+  assert.deepStrictEqual(button.followUps, []);
+});
+
+test('a failed opening still uses the mention-me fallback', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  bot.narrationService.callLLM = async () => { throw new Error('llm down'); };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.strictEqual(button.followUps.length, 1);
+  assert.match(button.followUps[0].content, /To begin, @mention me/);
+  assert.match(button.followUps[0].content, /Session 1\b/);
+  assert.doesNotMatch(button.followUps[0].content, /couldn't be started/);
+  assert.strictEqual((await readSaved(1)).session.turn_count, 0);
+});
+
 // --- Junk filter -------------------------------------------------------------
 
 test('obvious junk is rejected locally and Jev is not called', async (t) => {
