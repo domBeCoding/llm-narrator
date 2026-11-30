@@ -211,7 +211,11 @@ function canAlign(text, chunks) {
 
     let ok = false;
     if (chunkIndex === chunks.length) {
-      ok = index === text.length;
+      // A split may drop one trailing newline that did not fit on the last
+      // chunk. Mid-line text still has to match the chunk exactly; the only
+      // other omission is the single newline already allowed between chunks.
+      const leftoverTrailingNewline = index === text.length - 1 && text[index] === '\n';
+      ok = index === text.length || leftoverTrailingNewline;
     } else {
       const chunk = chunks[chunkIndex];
       if (chunk.length > 0) {
@@ -328,12 +332,111 @@ test('splitMessage: breaks an oversized line that follows a short one', () => {
   assertWithinLimit(chunks, 10);
 });
 
-test('splitMessage: keeps a leading newline when the text must be split', () => {
+test('splitMessage: drops a leading newline that does not fit on the next chunk', () => {
   const ui = makeUI();
   const text = `\n${'a'.repeat(10)}\n${'b'.repeat(10)}`;
   const chunks = ui.splitMessage(text, 10);
 
-  assert.deepStrictEqual(chunks, ['\n', 'a'.repeat(10), 'b'.repeat(10)]);
+  assert.deepStrictEqual(chunks, ['a'.repeat(10), 'b'.repeat(10)]);
   assert.ok(canAlign(text, chunks));
   assertWithinLimit(chunks, 10);
+});
+
+test('splitMessage: keeps a leading newline that fits in the only chunk', () => {
+  const ui = makeUI();
+  const text = `\n${'a'.repeat(9)}`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, [`\n${'a'.repeat(9)}`]);
+  assert.ok(canAlign(text, chunks));
+  assertWithinLimit(chunks, 10);
+});
+
+test('splitMessage: drops a trailing newline that would be its own chunk', () => {
+  const ui = makeUI();
+  const text = `${'a'.repeat(10)}\n`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, ['a'.repeat(10)]);
+  assert.ok(canAlign(text, chunks));
+  assertWithinLimit(chunks, 10);
+});
+
+test('splitMessage: attaches a stray newline when the next chunk has room', () => {
+  const ui = makeUI();
+  const text = `\nhello world`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, ['\nhello ', 'world']);
+  assert.ok(canAlign(text, chunks));
+  assertWithinLimit(chunks, 10);
+});
+
+test('splitMessage: attaches only the newlines that fit on the next chunk', () => {
+  const ui = makeUI();
+  const text = `\n\n\n${'a'.repeat(9)}`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, [`\n${'a'.repeat(9)}`]);
+  assertWithinLimit(chunks, 10);
+  assert.doesNotMatch(chunks[0], /^\n+$/);
+});
+
+test('splitMessage: skips newlines that sit between two full chunks', () => {
+  const ui = makeUI();
+  const text = `${'a'.repeat(10)}\n\n${'b'.repeat(10)}`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, ['a'.repeat(10), 'b'.repeat(10)]);
+  assertWithinLimit(chunks, 10);
+  for (const chunk of chunks) {
+    assert.doesNotMatch(chunk, /^\n+$/);
+  }
+});
+
+test('splitMessage: keeps a newline that fits and drops the extra trailing one', () => {
+  const ui = makeUI();
+  const text = `${'a'.repeat(9)}\n\n`;
+  const chunks = ui.splitMessage(text, 10);
+
+  assert.deepStrictEqual(chunks, [`${'a'.repeat(9)}\n`]);
+  assert.ok(canAlign(text, chunks));
+  assertWithinLimit(chunks, 10);
+});
+
+test('splitMessage: returns no chunks for a newline-only message', () => {
+  const ui = makeUI();
+
+  assert.deepStrictEqual(ui.splitMessage('\n'.repeat(5), 10), []);
+  assert.deepStrictEqual(ui.splitMessage('\n'.repeat(25), 10), []);
+});
+
+test('splitMessage: never emits a newline-only chunk from awkward breaks', () => {
+  const ui = makeUI();
+  const maxLength = 10;
+  const samples = [
+    `\n${'a'.repeat(10)}\n${'b'.repeat(10)}`,
+    `\n${'a'.repeat(9)}`,
+    `${'a'.repeat(10)}\n`,
+    `${'a'.repeat(10)}\n\n`,
+    `\n\n${'a'.repeat(10)}`,
+    `\n\n${'a'.repeat(9)}`,
+    `${'a'.repeat(10)}\n\n${'b'.repeat(10)}`,
+    `${'a'.repeat(10)}\n\n${'b'.repeat(5)}`,
+    `\nhello world`,
+    `${'a'.repeat(9)}\n\n`,
+    '\n'.repeat(25),
+    `${'a'.repeat(8)}\n\n${'b'.repeat(8)}`,
+    `\n\n\n${'a'.repeat(20)}`,
+    `\n${'a'.repeat(15)}\n${'b'.repeat(15)}`,
+    `${'hello world'}\n`,
+  ];
+
+  for (const text of samples) {
+    const chunks = ui.splitMessage(text, maxLength);
+    assertWithinLimit(chunks, maxLength);
+    for (const chunk of chunks) {
+      assert.doesNotMatch(chunk, /^\n+$/, `newline-only chunk for ${JSON.stringify(text)}`);
+    }
+  }
 });
