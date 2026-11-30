@@ -57,7 +57,12 @@ class Bot {
     });
 
     this.client.on(Events.MessageCreate, async (message) => {
-      await this.handleMessage(message);
+      try {
+        await this.handleMessage(message);
+      } catch (error) {
+        console.error('Error handling message create:', error);
+        console.error('Error stack:', error.stack);
+      }
     });
 
     this.client.on(Events.InteractionCreate, async (interaction) => {
