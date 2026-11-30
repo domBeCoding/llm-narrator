@@ -404,11 +404,19 @@ test('splitMessage: keeps a newline that fits and drops the extra trailing one',
   assertWithinLimit(chunks, 10);
 });
 
-test('splitMessage: returns no chunks for a newline-only message', () => {
+test('splitMessage: returns a single empty chunk for a newline-only message', () => {
   const ui = makeUI();
+  const cases = [
+    ui.splitMessage('\n'.repeat(5), 10),
+    ui.splitMessage('\n'.repeat(25), 10),
+  ];
 
-  assert.deepStrictEqual(ui.splitMessage('\n'.repeat(5), 10), []);
-  assert.deepStrictEqual(ui.splitMessage('\n'.repeat(25), 10), []);
+  for (const chunks of cases) {
+    assert.deepStrictEqual(chunks, ['']);
+    for (const chunk of chunks) {
+      assert.doesNotMatch(chunk, /^\n+$/);
+    }
+  }
 });
 
 test('splitMessage: never emits a newline-only chunk from awkward breaks', () => {
@@ -434,9 +442,15 @@ test('splitMessage: never emits a newline-only chunk from awkward breaks', () =>
 
   for (const text of samples) {
     const chunks = ui.splitMessage(text, maxLength);
-    assertWithinLimit(chunks, maxLength);
     for (const chunk of chunks) {
       assert.doesNotMatch(chunk, /^\n+$/, `newline-only chunk for ${JSON.stringify(text)}`);
     }
+    // Newline-only input falls back to [''], which is shorter than 1.
+    // Every other sample must still stay inside the limit.
+    if (chunks.length === 1 && chunks[0] === '') {
+      assert.match(text, /^\n+$/);
+      continue;
+    }
+    assertWithinLimit(chunks, maxLength);
   }
 });

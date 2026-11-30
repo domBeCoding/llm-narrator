@@ -10,11 +10,14 @@ class DiscordUI {
   // over maxLength (2000). Pack on newline boundaries first. A line that is
   // still too long breaks at the last space in the window, or at maxLength
   // when it has no space. A mid-line break does not insert a character.
-  // Empty input stays ['']. A newline that would be its own chunk is attached
-  // to the next chunk when it still fits, and skipped when it does not.
+  // Empty input stays ['']. Newline-only input does too: a send loop that
+  // receives [] sends nothing and looks like success, while [''] still
+  // attempts a reply and hits the caller's catch path. A newline that would
+  // be its own chunk is attached to the next chunk when it still fits, and
+  // skipped when it does not.
   splitMessage(text, maxLength = 2000) {
     if (text.length <= maxLength) {
-      return /^\n+$/.test(text) ? [] : [text];
+      return /^\n+$/.test(text) ? [''] : [text];
     }
 
     const chunks = [];
@@ -62,7 +65,8 @@ class DiscordUI {
     // Never hand Discord a chunk made only of newlines. Attach as many of
     // those newlines as still fit on the next chunk; skip the rest. A run
     // left over after the last chunk, including a lone trailing newline, is
-    // dropped.
+    // dropped. If nothing remains, return [''] so the caller does not treat
+    // an empty list as a successful send.
     const packed = [];
     let heldNewlines = '';
     for (const chunk of chunks) {
@@ -83,7 +87,7 @@ class DiscordUI {
         packed.push(chunk);
       }
     }
-    return packed;
+    return packed.length > 0 ? packed : [''];
   }
 
   buildStorySelectionUI() {
