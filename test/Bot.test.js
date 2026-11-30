@@ -8,6 +8,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 
+const { Events } = require('discord.js');
 const Bot = require('../src/Bot');
 const SessionManager = require('../src/SessionManager');
 
@@ -758,4 +759,84 @@ test('a missing TypeSafe key lets the message through without calling Jev', asyn
   assert.strictEqual(prompted.length, 1);
   assert.strictEqual(calls.length, 0);
   assert.ok(warnings.some(line => /missing/i.test(line)));
+});
+
+// --- MessageCreate listener --------------------------------------------------
+
+function messageCreateListener(bot) {
+  const listeners = bot.client.listeners(Events.MessageCreate);
+  assert.strictEqual(listeners.length, 1);
+  return listeners[0];
+}
+
+function stubRejectingReply(message) {
+  let replyCalls = 0;
+  message.reply = async () => {
+    replyCalls += 1;
+    throw new Error('reply failed');
+  };
+  return () => replyCalls;
+}
+
+test('a bare @mention whose reply rejects is logged and the MessageCreate listener resolves', async (t) => {
+  const { bot, dir, prompted } = await makeBot(t, { typesafeApiKey: 'test-key' });
+  const file = path.join(dir, `session-${USER_ID}-1.json`);
+  const before = await fs.readFile(file, 'utf8');
+  const namesBefore = await fs.readdir(dir);
+  const calls = mockFetch(t, () => {
+    throw new Error('Jev should not be called');
+  });
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+  const message = fakeMessage('');
+  message.content = `<@${BOT_ID}>`;
+  const replyCalls = stubRejectingReply(message);
+
+  await assert.doesNotReject(() => messageCreateListener(bot)(message));
+
+  assert.strictEqual(replyCalls(), 1);
+  assert.ok(errors.some(line => line.includes('Error handling message create:') && line.includes('reply failed')));
+  assert.strictEqual(calls.length, 0);
+  assert.strictEqual(prompted.length, 0);
+  assert.strictEqual(await fs.readFile(file, 'utf8'), before);
+  assert.deepStrictEqual((await fs.readdir(dir)).sort(), namesBefore.sort());
+});
+
+test('a junk message whose reply rejects is logged and the MessageCreate listener resolves', async (t) => {
+  const { bot, dir, prompted } = await makeBot(t, { typesafeApiKey: 'test-key' });
+  const file = path.join(dir, `session-${USER_ID}-1.json`);
+  const before = await fs.readFile(file, 'utf8');
+  const namesBefore = await fs.readdir(dir);
+  const calls = mockFetch(t, () => {
+    throw new Error('Jev should not be called');
+  });
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+  const message = fakeMessage('aaaa');
+  const replyCalls = stubRejectingReply(message);
+
+  await assert.doesNotReject(() => messageCreateListener(bot)(message));
+
+  assert.strictEqual(replyCalls(), 1);
+  assert.ok(errors.some(line => line.includes('Error handling message create:') && line.includes('reply failed')));
+  assert.strictEqual(calls.length, 0);
+  assert.strictEqual(prompted.length, 0);
+  assert.strictEqual(await fs.readFile(file, 'utf8'), before);
+  assert.deepStrictEqual((await fs.readdir(dir)).sort(), namesBefore.sort());
+});
+
+test('a normal mention with an action still reaches the narrator from MessageCreate', async (t) => {
+  const { bot, prompted } = await makeBot(t, { typesafeApiKey: 'test-key' });
+  mockFetch(t, () => jevResult(0.1));
+  const message = fakeMessage('I look around');
+
+  await messageCreateListener(bot)(message);
+
+  assert.strictEqual(message.content, `<@${BOT_ID}> I look around`);
+  assert.deepStrictEqual(message.replies, ['You: I look around']);
+  assert.deepStrictEqual(prompted.map(entry => entry.action), ['I look around']);
 });
