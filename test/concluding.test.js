@@ -79,7 +79,7 @@ async function setUp(t) {
   await sessionManager.setActiveSession(USER_ID, 1);
 
   const readSaved = () => sessionManager.getSessionByNumber(USER_ID, 1);
-  return { bot, readSaved };
+  return { bot, readSaved, sessionManager };
 }
 
 test('resuming on the final turn gives back the last scene, and the next action ends the story', async (t) => {
@@ -135,4 +135,52 @@ test('resuming on the final turn gives back the last scene, and the next action 
   assert.strictEqual(saved.session.last_llm_output, ENDING);
   assert.strictEqual(saved.session.turn_count, 6);
   assert.strictEqual(saved.story.current_scene, 'Epilogue');
+});
+
+test('a healthcheck and a resume on the final turn leave conversation_history unchanged, and the next action is saved when the story ends', async (t) => {
+  const { bot, readSaved, sessionManager } = await setUp(t);
+  const prior = [
+    { role: 'user', content: 'I brew the tea' },
+    { role: 'assistant', content: LAST_SCENE },
+  ];
+  const seeded = await readSaved();
+  seeded.conversation_history = prior.map(entry => ({ ...entry }));
+  await sessionManager.saveSession(USER_ID, 1, seeded);
+
+  stubFetch(t, [textReply(HEALTHCHECK_REPLY)]);
+  await bot.handleMessage(fakeMessage('you there?'));
+  let saved = await readSaved();
+  assert.deepStrictEqual(saved.conversation_history, prior);
+  assert.strictEqual(saved.session.status, 'concluding');
+  assert.strictEqual(saved.session.turn_count, 5);
+  assert.strictEqual(saved.session.last_llm_output, LAST_SCENE);
+
+  t.mock.restoreAll();
+  t.mock.method(console, 'log', () => {});
+  stubFetch(t, [
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'tool_1', name: 'get_last_narration', input: {} }] },
+    textReply(LAST_SCENE),
+  ]);
+  await bot.handleMessage(fakeMessage('continue'));
+  saved = await readSaved();
+  assert.deepStrictEqual(saved.conversation_history, prior);
+  assert.strictEqual(saved.session.status, 'concluding');
+  assert.strictEqual(saved.session.last_llm_output, LAST_SCENE);
+
+  t.mock.restoreAll();
+  t.mock.method(console, 'log', () => {});
+  stubFetch(t, [withBlock(ENDING, {
+    story: { current_scene: 'Epilogue' },
+    choice_history: { action: 'sat with Elara', consequence: 'the story ended' },
+  })]);
+  await bot.handleMessage(fakeMessage('I sit with Elara'));
+  saved = await readSaved();
+  assert.strictEqual(saved.session.status, 'completed');
+  assert.deepStrictEqual(saved.session.ending_variant, ['halden_reconciled', 'tomas_helped']);
+  assert.strictEqual(saved.session.turn_count, 6);
+  assert.deepStrictEqual(saved.conversation_history, [
+    ...prior,
+    { role: 'user', content: 'I sit with Elara' },
+    { role: 'assistant', content: ENDING },
+  ]);
 });

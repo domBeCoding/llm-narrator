@@ -390,15 +390,16 @@ for (const [kind, action, reply] of [
     await playTurn(t, svc, session, 1);
     await playTurn(t, svc, session, 2);
 
+    const history = session.conversation_history.map(entry => ({ role: entry.role, content: entry.content }));
     await playReply(t, svc, session, action, textReply(reply));
 
     assert.strictEqual(session.session.last_llm_output, narrationFor(2));
-    // Not a story turn, but the exchange stays in the conversation.
+    // A reply with no state block is not a story turn, so it stays out of the saved history.
     assert.strictEqual(session.session.turn_count, 2);
-    assert.deepStrictEqual(session.conversation_history.slice(-2), [
-      { role: 'user', content: action },
-      { role: 'assistant', content: reply },
-    ]);
+    assert.deepStrictEqual(
+      session.conversation_history.map(entry => ({ role: entry.role, content: entry.content })),
+      history
+    );
     assert.strictEqual(session.choice_history.length, 2);
   });
 }
