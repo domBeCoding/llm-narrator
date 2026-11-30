@@ -453,6 +453,57 @@ test('applyStateUpdates: appends user action and narration to conversation_histo
   assert.deepStrictEqual(session.conversation_history[1], { role: 'assistant', content: 'The scene unfolds.' });
 });
 
+test('applyStateUpdates: a story turn appends the reader action, then the narration, and increments turn_count', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const session = makeSession();
+
+  svc.applyStateUpdates(session, { story: { current_scene: 'The Forest Edge' } }, 'The scene unfolds.', 'I check on Elara');
+
+  assert.strictEqual(session.session.turn_count, 4);
+  assert.deepStrictEqual(session.conversation_history, [
+    { role: 'user', content: 'I check on Elara' },
+    { role: 'assistant', content: 'The scene unfolds.' },
+  ]);
+});
+
+test('applyStateUpdates: a null state block with a reader message leaves history, turn count and last scene unchanged', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const session = makeSession();
+  session.conversation_history.push(
+    { role: 'user', content: 'I check on Elara' },
+    { role: 'assistant', content: 'PREVIOUS NARRATION' },
+  );
+  session.session.last_action_at = 'EARLIER';
+  const history = session.conversation_history.map(entry => ({ ...entry }));
+
+  svc.applyStateUpdates(session, null, 'healthcheck reply', 'you there?');
+
+  assert.deepStrictEqual(session.conversation_history, history);
+  assert.strictEqual(session.session.turn_count, 3);
+  assert.strictEqual(session.session.last_llm_output, 'PREVIOUS NARRATION');
+  assert.notStrictEqual(session.session.last_action_at, 'EARLIER');
+  assert.doesNotThrow(() => new Date(session.session.last_action_at).toISOString());
+});
+
+test('applyStateUpdates: an omitted state block with a reader message leaves history, turn count and last scene unchanged', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const session = makeSession();
+  session.conversation_history.push(
+    { role: 'user', content: 'I check on Elara' },
+    { role: 'assistant', content: 'PREVIOUS NARRATION' },
+  );
+  session.session.last_action_at = 'EARLIER';
+  const history = session.conversation_history.map(entry => ({ ...entry }));
+
+  svc.applyStateUpdates(session, undefined, 'healthcheck reply', 'you there?');
+
+  assert.deepStrictEqual(session.conversation_history, history);
+  assert.strictEqual(session.session.turn_count, 3);
+  assert.strictEqual(session.session.last_llm_output, 'PREVIOUS NARRATION');
+  assert.notStrictEqual(session.session.last_action_at, 'EARLIER');
+  assert.doesNotThrow(() => new Date(session.session.last_action_at).toISOString());
+});
+
 test('applyStateUpdates: does not append to conversation_history when userAction is omitted', () => {
   const svc = new NarrationService(makeStoryManagerStub(), 'key');
   const session = makeSession();

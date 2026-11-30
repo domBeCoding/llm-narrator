@@ -275,20 +275,19 @@ class NarrationService {
   // it touches the session. Rejected changes are logged and never saved.
   applyStateUpdates(session, stateUpdate, narration, userAction) {
     session.session.last_action_at = new Date().toISOString();
-    // Only a story turn counts as a turn and replaces the scene
-    // get_last_narration gives back. The system prompt has the AI send a state
-    // block with every story turn and none with a clarification, healthcheck
-    // or resume reply, so a reply without one keeps the count and the earlier
-    // scene.
+    // Only a story turn counts as a turn, replaces the scene
+    // get_last_narration gives back, and is stored in conversation_history.
+    // The system prompt has the AI send a state block with every story turn
+    // and none with a clarification, healthcheck or resume reply, so a reply
+    // without one keeps the count, the earlier scene and the saved history.
     if (stateUpdate) {
       session.session.turn_count += 1;
       session.session.last_llm_output = narration;
-    }
-
-    if (userAction) {
-      session.conversation_history = session.conversation_history || [];
-      session.conversation_history.push({ role: 'user', content: userAction });
-      session.conversation_history.push({ role: 'assistant', content: narration });
+      if (userAction) {
+        session.conversation_history = session.conversation_history || [];
+        session.conversation_history.push({ role: 'user', content: userAction });
+        session.conversation_history.push({ role: 'assistant', content: narration });
+      }
     }
 
     const { update, rejected } = validateStateUpdate(session, stateUpdate, this.getStoryConfig(session));
