@@ -286,13 +286,6 @@ class Bot {
           } finally {
             this.markNewGamePending(user.id, -1);
           }
-
-          await acknowledged;
-          await interaction.editReply({
-            content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n*Generating your opening scene...*`,
-            embeds: [],
-            components: []
-          });
         } catch (error) {
           // The click is already deferred, so the failure has to be answered
           // from here. Waiting for the defer first keeps the follow-up from
@@ -311,6 +304,20 @@ class Bot {
             console.error('Failed to send new-game error:', followUpError);
           }
           return;
+        }
+
+        // The session exists. A failed "generating" edit, or a defer that
+        // rejects only after the session was created, is logged and skipped.
+        // The opening still plays, and that follow-up is the reply.
+        try {
+          await acknowledged;
+          await interaction.editReply({
+            content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n*Generating your opening scene...*`,
+            embeds: [],
+            components: []
+          });
+        } catch (error) {
+          console.error('Failed to edit the generating message:', error);
         }
 
         try {
