@@ -51,6 +51,13 @@ class Bot {
   }
 
   _setupEventHandlers() {
+    // captureRejections is on, so a rejected listener is emitted here. Log it
+    // and do not rethrow: with no listener this event crashes the process.
+    // No process-level handler. Node already logs and exits on those.
+    this.client.on(Events.Error, (error) => {
+      console.error('Discord client error:', error);
+    });
+
     this.client.once(Events.ClientReady, async (readyClient) => {
       console.log(`NarratorBot is online as ${readyClient.user.tag}`);
       await this.registerSlashCommands();
@@ -344,16 +351,26 @@ class Bot {
           for (const chunk of chunks) {
             await interaction.followUp({ content: chunk });
           }
+        } catch (error) {
+          console.error('Error generating opening narration:', error);
+          try {
+            await interaction.followUp({
+              content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n${story.description}\n\n*${story.genre} • ${story.estimatedPlayTime}*\n\n---\n\nTo begin, @mention me with your first action. For example:\n\`@NarratorBot I look around the room\``
+            });
+          } catch (followUpError) {
+            console.error('Failed to send the opening fallback:', followUpError);
+          }
+          return;
+        }
 
+        // The opening is already delivered. A failed announcement is logged
+        // here and must not fall through to the mention-me fallback.
+        try {
           await interaction.channel.send({
             content: `🎮 <@${user.id}> has started **${story.title}** (Session ${sessionNumber})!`
           });
-
         } catch (error) {
-          console.error('Error generating opening narration:', error);
-          await interaction.followUp({
-            content: `🎮 **${story.title}** — Session ${sessionNumber}\n\n${story.description}\n\n*${story.genre} • ${story.estimatedPlayTime}*\n\n---\n\nTo begin, @mention me with your first action. For example:\n\`@NarratorBot I look around the room\``
-          });
+          console.error('Failed to send the start announcement:', error);
         }
       });
 

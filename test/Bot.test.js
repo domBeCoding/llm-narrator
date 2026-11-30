@@ -591,6 +591,97 @@ test('a failed opening still uses the mention-me fallback', async (t) => {
   assert.strictEqual((await readSaved(1)).session.turn_count, 0);
 });
 
+test('a new game sends the opening and the start announcement', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  const posts = [];
+  const order = [];
+  button.followUp = async (content) => {
+    order.push('followUp');
+    button.followUps.push(content);
+  };
+  button.channel.send = async (content) => {
+    order.push('announce');
+    posts.push(content);
+  };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.deepStrictEqual(order, ['followUp', 'announce']);
+  assert.deepStrictEqual(button.followUps.map(entry => entry.content), ['You: OPENING']);
+  assert.ok(button.followUps.every(entry => !/To begin, @mention me/.test(entry.content)));
+  assert.deepStrictEqual(posts, [{
+    content: '🎮 <@42> has started **The Herbalist\'s Choice** (Session 1)!'
+  }]);
+  const saved = await readSaved(1);
+  assert.strictEqual(saved.session.turn_count, 1);
+  assert.deepStrictEqual(saved.choice_history, ['OPENING']);
+});
+
+test('a start announcement that fails keeps the opening and does not send the mention-me fallback', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  let sends = 0;
+  button.channel.send = async () => {
+    sends += 1;
+    throw new Error('announce failed');
+  };
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+
+  await assert.doesNotReject(() => bot.handleButtonInteraction(button));
+
+  assert.strictEqual(sends, 1);
+  assert.deepStrictEqual(button.followUps.map(entry => entry.content), ['You: OPENING']);
+  assert.ok(button.followUps.every(entry => !/To begin, @mention me/.test(entry.content)));
+  assert.ok(errors.some(line => line.includes('Failed to send the start announcement:') && line.includes('announce failed')));
+  const saved = await readSaved(1);
+  assert.strictEqual(saved.session.turn_count, 1);
+  assert.deepStrictEqual(saved.choice_history, ['OPENING']);
+});
+
+test('a failed opening whose fallback follow-up also fails is logged and does not announce', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  const posts = recordPosts(button);
+  bot.narrationService.callLLM = async () => { throw new Error('llm down'); };
+  button.followUp = async () => { throw new Error('fallback failed'); };
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+
+  await assert.doesNotReject(() => bot.handleButtonInteraction(button));
+
+  assert.ok(errors.some(line => line.includes('Error generating opening narration:') && line.includes('llm down')));
+  assert.ok(errors.some(line => line.includes('Failed to send the opening fallback:') && line.includes('fallback failed')));
+  assert.deepStrictEqual(posts, []);
+  assert.deepStrictEqual(button.followUps, []);
+  const saved = await readSaved(1);
+  assert.strictEqual(saved.session.turn_count, 0);
+  assert.deepStrictEqual(saved.choice_history, []);
+});
+
+test('a failed opening with a working fallback uses the mention-me text and does not announce', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  const posts = recordPosts(button);
+  bot.narrationService.callLLM = async () => { throw new Error('llm down'); };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.strictEqual(button.followUps.length, 1);
+  assert.match(button.followUps[0].content, /To begin, @mention me/);
+  assert.match(button.followUps[0].content, /Session 1\b/);
+  assert.doesNotMatch(button.followUps[0].content, /couldn't be started/);
+  assert.doesNotMatch(button.followUps[0].content, /has started/);
+  assert.deepStrictEqual(posts, []);
+  assert.strictEqual((await readSaved(1)).session.turn_count, 0);
+  assert.deepStrictEqual((await readSaved(1)).choice_history, []);
+});
+
 // --- Junk filter -------------------------------------------------------------
 
 test('obvious junk is rejected locally and Jev is not called', async (t) => {
@@ -839,4 +930,23 @@ test('a normal mention with an action still reaches the narrator from MessageCre
   assert.strictEqual(message.content, `<@${BOT_ID}> I look around`);
   assert.deepStrictEqual(message.replies, ['You: I look around']);
   assert.deepStrictEqual(prompted.map(entry => entry.action), ['I look around']);
+});
+
+// --- Client error listener ---------------------------------------------------
+
+test('emitting error on the client is logged and does not throw', async (t) => {
+  const { bot } = await makeBot(t, { sessions: [] });
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
+  const failure = new Error('gateway blew up');
+
+  // No listener is added here. Emitting 'error' throws when the client has
+  // none, so a missing handler fails this test instead of being hidden.
+  assert.doesNotThrow(() => {
+    bot.client.emit('error', failure);
+  });
+
+  assert.ok(errors.some(line => line.includes('Discord client error:') && line.includes('gateway blew up')));
 });
