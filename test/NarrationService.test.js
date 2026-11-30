@@ -279,6 +279,123 @@ test('parseResponse: strips bookkeeping markers from the narration', () => {
   assert.match(narration, /The scene\./);
 });
 
+const STORY_REPLY = [
+  'You step into the apothecary.',
+  '',
+  '========',
+  '',
+  'What do you do?',
+  '',
+  '1. Stay by the door',
+  '2. Call for Elara',
+].join('\n');
+
+function replyWithStateBlock(block) {
+  return `${STORY_REPLY}\n\n${block}`;
+}
+
+function assertStoryKept(narration) {
+  assert.strictEqual(narration, STORY_REPLY);
+  assert.match(narration, /========/);
+  assert.match(narration, /1\. Stay by the door/);
+  assert.match(narration, /2\. Call for Elara/);
+  assert.doesNotMatch(narration, /```/);
+  assert.doesNotMatch(narration, /location/);
+  assert.doesNotMatch(narration, /reader/);
+}
+
+test('parseResponse: reads and strips a same-line closing fence', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = replyWithStateBlock('```json\n{"reader": {"location": "apothecary"}}```');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.deepStrictEqual(stateUpdate, { reader: { location: 'apothecary' } });
+  assertStoryKept(narration);
+});
+
+test('parseResponse: reads and strips a same-line closing fence with spaces before it', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = replyWithStateBlock('```json\n{"reader": {"location": "apothecary"}}  ```');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.deepStrictEqual(stateUpdate, { reader: { location: 'apothecary' } });
+  assertStoryKept(narration);
+});
+
+test('parseResponse: strips a same-line fence when the JSON is malformed', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = replyWithStateBlock('```json\n{"reader": {"location": "apothecary",}}```');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.strictEqual(stateUpdate, null);
+  assertStoryKept(narration);
+});
+
+test('parseResponse: reads and strips a json fence that never closes', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = replyWithStateBlock('```json\n{"reader": {"location": "apothecary"}}\n');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.deepStrictEqual(stateUpdate, { reader: { location: 'apothecary' } });
+  assertStoryKept(narration);
+});
+
+test('parseResponse: strips an unclosed json fence when the JSON is malformed', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = replyWithStateBlock('```json\n{"reader": {"location": "apothecary",}}\n');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.strictEqual(stateUpdate, null);
+  assertStoryKept(narration);
+});
+
+test('parseResponse: leaves an untagged fence and a bare object in the narration', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const raw = [
+    'You open the book.',
+    '',
+    '```',
+    '{"reader": {"location": "apothecary"}}',
+    '```',
+    '',
+    'The margin says {"location": "square"}.',
+  ].join('\n');
+  const { narration, stateUpdate } = svc.parseResponse(raw);
+
+  assert.strictEqual(stateUpdate, null);
+  assert.strictEqual(narration, raw);
+});
+
+test('historyForPrompt: a same-line json fence does not reach the recap excerpt', () => {
+  const svc = new NarrationService(makeStoryManagerStub(), 'key');
+  const fenced = [
+    '```json',
+    '{"story":{"flags":{"forest_entered":true}}}```',
+    'The kettle is warm.',
+  ].join('\n');
+  const conversation_history = [];
+  for (let turn = 1; turn <= 17; turn++) {
+    conversation_history.push({ role: 'user', content: `action ${turn}` });
+    conversation_history.push({
+      role: 'assistant',
+      content: turn === 1 ? fenced : `Narration of turn ${turn}.`,
+    });
+  }
+  const session = makeSession();
+  session.conversation_history = conversation_history;
+
+  const history = svc.historyForPrompt(session);
+  const splitAt = history[0].content.indexOf('\n\n---\n\n');
+  const recap = history[0].content.slice(0, splitAt);
+
+  assert.strictEqual(session.conversation_history[1].content, fenced);
+  assert.match(recap, /Turn 1 narration: The kettle is warm\./);
+  assert.doesNotMatch(recap, /```/);
+  assert.doesNotMatch(recap, /forest_entered/);
+  assert.doesNotMatch(recap, /"story"/);
+  assert.doesNotMatch(recap, /"flags"/);
+});
+
 // --- applyStateUpdates -------------------------------------------------------
 
 test('applyStateUpdates: increments turn count and stamps the timestamp', () => {
