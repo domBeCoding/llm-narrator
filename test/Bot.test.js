@@ -494,25 +494,69 @@ test('a new game that fails to create after defer sends a follow-up error and wr
   assert.deepStrictEqual(names.filter(name => name.startsWith('active-')), []);
 });
 
-test('a new game whose edit reply fails still sends a follow-up error and keeps the session', async (t) => {
+test('a new game whose edit reply fails still plays the opening and keeps the session', async (t) => {
   const { bot, dir, prompted, readSaved } = await makeBot(t, { sessions: [] });
   const button = fakeButton('start_story_the-herbalists-choice');
   const posts = recordPosts(button);
   button.editReply = async () => { throw new Error('edit failed'); };
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => {
+    errors.push(args.map(part => String(part)).join(' '));
+  });
 
   await bot.handleButtonInteraction(button);
 
-  assert.deepStrictEqual(button.followUps.map(entry => entry.content), [NEW_GAME_FAILURE]);
-  assert.ok(button.followUps.every(entry => !/To begin, @mention me/.test(entry.content)));
+  assert.deepStrictEqual(button.followUps.map(entry => entry.content), ['You: OPENING']);
+  assert.ok(button.followUps.every(entry => !/couldn't be started/.test(entry.content)));
+  assert.ok(errors.some(line => line.includes('Failed to edit the generating message:') && line.includes('edit failed')));
   assert.strictEqual(bot.pendingNewGames.size, 0);
-  assert.deepStrictEqual(prompted, []);
-  assert.deepStrictEqual(posts, []);
+  assert.deepStrictEqual(prompted.map(entry => entry.action), ['OPENING']);
+  assert.deepStrictEqual(posts, [{
+    content: '🎮 <@42> has started **The Herbalist\'s Choice** (Session 1)!'
+  }]);
   const saved = await readSaved(1);
-  assert.strictEqual(saved.session.turn_count, 0);
-  assert.deepStrictEqual(saved.choice_history, []);
+  assert.strictEqual(saved.session.turn_count, 1);
+  assert.deepStrictEqual(saved.choice_history, ['OPENING']);
   assert.strictEqual(await bot.sessionManager.getActiveSessionNumber(USER_ID), 1);
   const names = await fs.readdir(dir);
   assert.ok(names.includes(`session-${USER_ID}-1.json`));
+});
+
+test('a message sent while the opening generates after a failed edit is played after it, in the new game', async (t) => {
+  const { bot, prompted, readSaved } = await makeBot(t, { sessions: [1], delays: { OPENING: 50 } });
+  await bot.sessionManager.setActiveSession(USER_ID, 1);
+  const button = fakeButton('start_story_the-herbalists-choice');
+  button.editReply = async () => { throw new Error('edit failed'); };
+
+  const opening = bot.handleButtonInteraction(button);
+  // Let the session be created and the opening start before the reader speaks.
+  await new Promise(resolve => setTimeout(resolve, 10));
+  await Promise.all([opening, bot.handleMessage(fakeMessage('I look around'))]);
+
+  assert.deepStrictEqual(prompted.map(p => [p.action, p.sessionId]), [
+    ['OPENING', 'session-42-2'],
+    ['I look around', 'session-42-2'],
+  ]);
+  assert.deepStrictEqual((await readSaved(2)).choice_history, ['OPENING', 'I look around']);
+  assert.deepStrictEqual((await readSaved(1)).choice_history, []);
+  assert.ok(button.followUps.every(entry => !/couldn't be started/.test(entry.content)));
+  assert.strictEqual(bot.pendingNewGames.size, 0);
+});
+
+test('a failed edit and a failed opening use the mention-me fallback', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+  const button = fakeButton('start_story_the-herbalists-choice');
+  button.editReply = async () => { throw new Error('edit failed'); };
+  bot.narrationService.callLLM = async () => { throw new Error('llm down'); };
+
+  await bot.handleButtonInteraction(button);
+
+  assert.strictEqual(button.followUps.length, 1);
+  assert.match(button.followUps[0].content, /To begin, @mention me/);
+  assert.match(button.followUps[0].content, /Session 1\b/);
+  assert.doesNotMatch(button.followUps[0].content, /couldn't be started/);
+  assert.strictEqual((await readSaved(1)).session.turn_count, 0);
+  assert.strictEqual(bot.pendingNewGames.size, 0);
 });
 
 test('a new-game error follow-up that also fails is logged and the handler resolves', async (t) => {
