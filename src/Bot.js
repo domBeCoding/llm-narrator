@@ -389,9 +389,15 @@ class Bot {
       await this.sessionManager.setActiveSession(user.id, sessionNumber);
 
       const story = this.storyManager.getStory(session.session.story_id);
+      let closing = 'To continue, @mention me with your next action.';
+      if (session.session.status === 'completed') {
+        closing = 'This story has already been completed. Use `/restart` to play again!';
+      } else if (session.session.status === 'concluding') {
+        closing = 'Your story is in its final turn. @mention me with your last action to see the ending.';
+      }
 
       await interaction.update({
-        content: `📚 **${story?.title || 'Unknown Story'}** — Session ${sessionNumber}\n\nStatus: ${session.session.status}\nTurns: ${session.session.turn_count}\nStarted: ${new Date(session.session.started_at).toLocaleDateString()}\n\n---\n\nTo continue, @mention me with your next action.`,
+        content: `📚 **${story?.title || 'Unknown Story'}** — Session ${sessionNumber}\n\nStatus: ${session.session.status}\nTurns: ${session.session.turn_count}\nStarted: ${new Date(session.session.started_at).toLocaleDateString()}\n\n---\n\n${closing}`,
         embeds: [],
         components: []
       });
