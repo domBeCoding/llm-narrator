@@ -382,6 +382,72 @@ test('a new game uses the display name, then the global name, then the username'
   ]);
 });
 
+test('a whitespace display name falls through to the global name', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+
+  const button = fakeButton('start_story_the-herbalists-choice');
+  button.member = { displayName: '   ' };
+  button.user = { id: USER_ID, globalName: 'Global Wren', username: 'reader' };
+
+  await bot.handleButtonInteraction(button);
+
+  const saved = await readSaved(1);
+  assert.deepStrictEqual(
+    [saved.session.reader_name, saved.reader.name],
+    ['Global Wren', 'Global Wren']
+  );
+});
+
+test('a blank or whitespace global name falls through to the username', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+
+  const blankGlobal = fakeButton('start_story_the-herbalists-choice');
+  blankGlobal.member = { displayName: '   ' };
+  blankGlobal.user = { id: USER_ID, globalName: '', username: 'reader' };
+
+  const spaceGlobal = fakeButton('start_story_the-herbalists-choice');
+  spaceGlobal.member = { displayName: '   ' };
+  spaceGlobal.user = { id: USER_ID, globalName: '   ', username: 'reader' };
+
+  await bot.handleButtonInteraction(blankGlobal);
+  await bot.handleButtonInteraction(spaceGlobal);
+
+  const names = [];
+  for (const n of [1, 2]) {
+    const saved = await readSaved(n);
+    names.push([saved.session.reader_name, saved.reader.name]);
+  }
+  assert.deepStrictEqual(names, [
+    ['reader', 'reader'],
+    ['reader', 'reader'],
+  ]);
+});
+
+test('a new game keeps Wren when every name is blank or whitespace', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [] });
+
+  const blanks = fakeButton('start_story_the-herbalists-choice');
+  blanks.member = { displayName: '' };
+  blanks.user = { id: USER_ID, globalName: '', username: '' };
+
+  const spaces = fakeButton('start_story_the-herbalists-choice');
+  spaces.member = { displayName: '   ' };
+  spaces.user = { id: USER_ID, globalName: '  ', username: ' \t ' };
+
+  await bot.handleButtonInteraction(blanks);
+  await bot.handleButtonInteraction(spaces);
+
+  const names = [];
+  for (const n of [1, 2]) {
+    const saved = await readSaved(n);
+    names.push([saved.session.reader_name, saved.reader.name]);
+  }
+  assert.deepStrictEqual(names, [
+    ['Wren', 'Wren'],
+    ['Wren', 'Wren'],
+  ]);
+});
+
 test('an opening that meets the end conditions records the ending', async (t) => {
   const { bot, readSaved, recordedEndings } = await makeBot(t, { sessions: [], endConditionsMet: true });
 

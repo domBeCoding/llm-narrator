@@ -2,6 +2,7 @@ const { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder, Em
 const { isGibberish } = require('./utils');
 const { JevClient } = require('./JevClient');
 const { loadTypesafeApiKey } = require('./typesafeKey');
+const { tidyReaderName } = require('./SessionManager');
 
 // A short label for /status. "halden_reconciled" becomes "Halden reconciled".
 function readableEnding(endingVariant) {
@@ -273,10 +274,13 @@ class Bot {
         let session, sessionNumber;
         try {
           // Server nickname first, then the Discord display name, then the
-          // handle. Direct messages have no member.
-          const readerName = (interaction.member && interaction.member.displayName)
-            || user.globalName
-            || user.username;
+          // handle. Skip a value that tidies to nothing, so a blank nickname
+          // does not hide a usable name. Direct messages have no member.
+          const readerName = [
+            interaction.member && interaction.member.displayName,
+            user.globalName,
+            user.username,
+          ].map(candidate => tidyReaderName(candidate)).find(name => name) || '';
           ({ session, sessionNumber } = await this.sessionManager.createSession(user.id, readerName, storyId));
         } finally {
           this.markNewGamePending(user.id, -1);
