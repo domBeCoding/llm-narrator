@@ -4,8 +4,9 @@ const { validateStateUpdate } = require('./StateValidator');
 const NARRATOR_SYSTEM = 'You are the Narrator, a Dungeon Master for interactive storytelling.';
 const REQUEST_TIMEOUT_MS = 60000;
 // The language tag matches in any case. Windows line endings and spaces after
-// the tag are tolerated.
-const JSON_BLOCK = /```json[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/i;
+// the tag are tolerated. The closing fence may sit on the JSON's last line,
+// with or without spaces before it. With no close, the block runs to the end.
+const JSON_BLOCK = /```json[ \t]*\r?\n([\s\S]*?)(?:\r?\n[ \t]*```|[ \t]*```|$)/i;
 
 // Closes every user message. It is the same text every turn, so the prompt
 // stays cacheable; the AI, not the code, decides which case the message is.

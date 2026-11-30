@@ -104,11 +104,13 @@ function messagesFor(count) {
 // bracket markers, then take the first sentence, trimmed, clipped at 200
 // characters counted by code point, with `...` when the sentence itself is
 // longer. The ellipsis counts toward the 200, and the cut is not trimmed.
+// The closing fence may sit on the JSON's last line, with or without spaces
+// before it. With no close, the block runs to the end.
 // Mr., Mrs., Ms., Dr. and St. do not end the sentence, in any letter case,
 // and only as whole words. A closing quote or bracket straight after the
 // mark is kept.
 const NARRATION_EXCERPT_MAX = 200;
-const JSON_BLOCK = /```json[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/i;
+const JSON_BLOCK = /```json[ \t]*\r?\n([\s\S]*?)(?:\r?\n[ \t]*```|[ \t]*```|$)/i;
 const FIRST_SENTENCE = /^[\s\S]+?(?:(?:(?<!\b(?:Mr|Mrs|Ms|Dr|St))\.)|[!?])[.!?]*["'\u201C\u201D\u2018\u2019)\]]*(?=\s|$)/i;
 
 function narrationExcerpt(content) {
