@@ -155,6 +155,82 @@ test('continuing a previous session sends later messages to that session', async
   assert.strictEqual((await readSaved(2)).session.turn_count, 0, 'the newest session is left alone');
 });
 
+// Completed and concluding use two saves of the same status. Without the
+// pointer, the newest save would be chosen, so those tests can see that
+// loading selected session 1.
+function loadUpdateContent(status, sessionNumber, startedAt, closing) {
+  const started = new Date(startedAt).toLocaleDateString();
+  return `📚 **The Herbalist's Choice** — Session ${sessionNumber}\n\nStatus: ${status}\nTurns: 0\nStarted: ${started}\n\n---\n\n${closing}`;
+}
+
+async function loadSession(bot, customId) {
+  const button = fakeButton(customId);
+  const updates = [];
+  button.update = async (payload) => { updates.push(payload); };
+  await bot.handleButtonInteraction(button);
+  return updates;
+}
+
+test('loading a completed session says the story is already finished', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [1, 2], status: 'completed' });
+  const saved = await readSaved(1);
+
+  const updates = await loadSession(bot, 'load_session_1');
+
+  assert.strictEqual(updates.length, 1);
+  assert.strictEqual(updates[0].content, loadUpdateContent(
+    'completed',
+    1,
+    saved.session.started_at,
+    'This story has already been completed. Use `/restart` to play again!'
+  ));
+  assert.doesNotMatch(updates[0].content, /To continue/);
+  assert.match(updates[0].content, /completed/);
+  assert.match(updates[0].content, /\/restart/);
+  assert.deepStrictEqual(updates[0].embeds, []);
+  assert.deepStrictEqual(updates[0].components, []);
+  assert.strictEqual(await bot.sessionManager.getActiveSessionNumber(USER_ID), 1);
+});
+
+test('loading a concluding session asks for the last action', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [1, 2], status: 'concluding' });
+  const saved = await readSaved(1);
+
+  const updates = await loadSession(bot, 'load_session_1');
+
+  assert.strictEqual(updates.length, 1);
+  assert.strictEqual(updates[0].content, loadUpdateContent(
+    'concluding',
+    1,
+    saved.session.started_at,
+    'Your story is in its final turn. @mention me with your last action to see the ending.'
+  ));
+  assert.match(updates[0].content, /final turn/);
+  assert.match(updates[0].content, /last action to see the ending/);
+  assert.doesNotMatch(updates[0].content.split('\n\n---\n\n')[1], /—/);
+  assert.deepStrictEqual(updates[0].embeds, []);
+  assert.deepStrictEqual(updates[0].components, []);
+  assert.strictEqual(await bot.sessionManager.getActiveSessionNumber(USER_ID), 1);
+});
+
+test('loading an active session still says to continue', async (t) => {
+  const { bot, readSaved } = await makeBot(t, { sessions: [1, 2], status: 'active' });
+  const saved = await readSaved(1);
+
+  const updates = await loadSession(bot, 'load_session_1');
+
+  assert.strictEqual(updates.length, 1);
+  assert.match(updates[0].content, /To continue, @mention me with your next action\./);
+  assert.strictEqual(updates[0].content, loadUpdateContent(
+    'active',
+    1,
+    saved.session.started_at,
+    'To continue, @mention me with your next action.'
+  ));
+  assert.deepStrictEqual(updates[0].embeds, []);
+  assert.deepStrictEqual(updates[0].components, []);
+});
+
 test('two quick messages from the same reader both reach the save', async (t) => {
   // The first reply is slower than the second, so without one-at-a-time turns
   // both start from turn 0 and the first save overwrites the second.
