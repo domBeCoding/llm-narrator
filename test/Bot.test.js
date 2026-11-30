@@ -647,6 +647,52 @@ test('a message Jev calls junk gets the canned reply and does not reach the narr
   assert.strictEqual(await fs.readFile(file, 'utf8'), before);
 });
 
+test('a bare @mention, alone or followed by whitespace, gets a clarification and does not call Jev or the narrator', async (t) => {
+  const { bot, prompted, dir } = await makeBot(t, { typesafeApiKey: 'test-key' });
+  const file = path.join(dir, `session-${USER_ID}-1.json`);
+  const before = await fs.readFile(file, 'utf8');
+  const namesBefore = await fs.readdir(dir);
+  const calls = mockFetch(t, () => {
+    throw new Error('Jev should not be called');
+  });
+  let locked = false;
+  bot.sessionManager.withUserLock = () => {
+    locked = true;
+    throw new Error('a bare mention must not take the user lock');
+  };
+
+  for (const content of [`<@${BOT_ID}>`, `<@${BOT_ID}> `, `<@${BOT_ID}> \n\t`]) {
+    const message = fakeMessage('');
+    message.content = content;
+    let reacted = false;
+    message.react = async () => { reacted = true; };
+
+    await bot.handleMessage(message);
+
+    assert.strictEqual(message.replies.length, 1, JSON.stringify(content));
+    assert.ok(CLARIFICATIONS.includes(message.replies[0]), JSON.stringify(content));
+    assert.strictEqual(reacted, false, JSON.stringify(content));
+  }
+
+  assert.strictEqual(calls.length, 0);
+  assert.strictEqual(prompted.length, 0);
+  assert.strictEqual(locked, false);
+  assert.strictEqual(await fs.readFile(file, 'utf8'), before);
+  assert.deepStrictEqual((await fs.readdir(dir)).sort(), namesBefore.sort());
+});
+
+test('a mention followed by an action still reaches the narrator', async (t) => {
+  const { bot, prompted } = await makeBot(t, { typesafeApiKey: 'test-key' });
+  mockFetch(t, () => jevResult(0.1));
+  const message = fakeMessage('I look around');
+
+  await bot.handleMessage(message);
+
+  assert.strictEqual(message.content, `<@${BOT_ID}> I look around`);
+  assert.deepStrictEqual(message.replies, ['You: I look around']);
+  assert.deepStrictEqual(prompted.map(entry => entry.action), ['I look around']);
+});
+
 test('a Noul of 0.5 fails open and the message reaches the narrator', async (t) => {
   const { bot, prompted } = await makeBot(t, { typesafeApiKey: 'test-key' });
   mockFetch(t, () => jevResult(0.5));
